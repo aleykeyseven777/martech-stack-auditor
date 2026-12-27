@@ -1,0 +1,91 @@
+# Spine — lokaler Stack (Sprint 0 / S0-2)
+# Start:  docker compose up -d
+# Logs:   docker compose logs -f
+#
+# Hinweis Zone A: dieser Stack laeuft im Kunden-Land (VPC / on-prem).
+# Kein Service hier darf Klartext-PII exportieren.
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: spine-db
+    environment:
+      POSTGRES_USER: spine
+      POSTGRES_PASSWORD: spine_local_dev
+      POSTGRES_DB: spine
+    ports:
+      - "5432:5432"
+    volumes:
+      - spine_pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spine -d spine"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Job-Bus-Backend (Sprint 2 / S2-1)
+  redis:
+    image: redis:7-alpine
+    container_name: spine-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Lokales LLM (Sprint 0 / S0-4) — optional, auskommentiert zum Schutz der Ressourcen.
+  # Aktivieren, wenn GPU/ausreichend RAM vorhanden. Default-LLM: Qwen2.5-7B-Instruct.
+  #
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: spine-llm
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - spine_ollama:/root/.ollama
+  #   # GPU: deployment.resources.reservations.devices siehe docker docs
+
+  # Connector-Runner + Orchestrator (Sprint 1+2). Platzhalter — Code folgt.
+  # runner:
+  #   build: ./runner
+  #   depends_on:
+  #     db: { condition: service_healthy }
+  #     redis: { condition: service_healthy }
+  #   environment:
+  #     SPINE_DB_URL: postgresql://spine:spine_local_dev@db:5432/spine
+  #     SPINE_REDIS_URL: redis://redis:6379/0
+  #     SPINE_LLM_URL: http://ollama:11434
+
+  # SaaS-UI Backend (Option B) — FastAPI-BFF. Ohne DB nutzt es den In-Memory-Store.
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: spine-api
+    ports:
+      - "8000:8000"
+    environment:
+      SPINE_DB_URL: postgresql://spine:spine_local_dev@db:5432/spine
+      SPINE_CORS_ORIGINS: http://localhost:3000
+    depends_on:
+      db: { condition: service_healthy }
+
+  # SaaS-UI Frontend (Option B) — Next.js SPA.
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: spine-web
+    ports:
+      - "3000:3000"
+    environment:
+      SPINE_API_URL: http://api:8000
+    depends_on:
+      - api
+
+volumes:
+  spine_pgdata:
+  # spine_ollama:
